@@ -209,19 +209,42 @@ local function listing(found)
     return table.concat(lines, "\n")
 end
 
+-- The first line of a version file that is not empty, trimmed, or nil.
+local function version_file(path)
+    if not file.exists(path) then
+        return nil
+    end
+    for line in file.read(path):gmatch("[^\r\n]+") do
+        local request = line:match("^%s*(.-)%s*$")
+        if request ~= "" then
+            return request
+        end
+    end
+    return nil
+end
+
 -- The environment for an Xcode version, as MiseEnv returns it: DEVELOPER_DIR
 -- set to the Developer folder of the Xcode the version selects, cached by
--- mise until that Xcode's version.plist changes. Elsewhere than on macOS it
--- is empty, so a project can name the plugin on every system. Stops with
--- the list of the Xcodes found when none matches, never falling back to
--- another Xcode.
-function M.environment(options)
+-- mise until that Xcode's version.plist or the version file changes. The
+-- version is the version option, or else the first line of .xcode-version
+-- in the folder of the config file that names the plugin, the file xcodes,
+-- fastlane and Xcode Cloud read. Elsewhere than on macOS the environment is
+-- empty, so a project can name the plugin on every system. Stops with the
+-- list of the Xcodes found when none matches, never falling back to another
+-- Xcode.
+function M.environment(options, config_root)
     if RUNTIME.osType ~= "darwin" then
         return { env = {}, cacheable = true }
     end
+    local watched = {}
     local version = options and options.version
+    if (type(version) ~= "string" or version == "") and config_root then
+        local path = file.join_path(config_root, ".xcode-version")
+        table.insert(watched, path)
+        version = version_file(path)
+    end
     if type(version) ~= "string" or version == "" then
-        error('the xcode plugin needs a version, such as _.xcode = { version = "26.3" }', 0)
+        error('the xcode plugin needs a version, such as _.xcode = { version = "26.3" }, or a .xcode-version file', 0)
     end
     local xcode, found = M.select(version, options)
     if not xcode then
@@ -234,10 +257,11 @@ function M.environment(options)
             0
         )
     end
+    table.insert(watched, file.join_path(xcode.app, "Contents", "version.plist"))
     return {
         env = { { key = "DEVELOPER_DIR", value = xcode.developer } },
         cacheable = true,
-        watch_files = { file.join_path(xcode.app, "Contents", "version.plist") },
+        watch_files = watched,
     }
 end
 

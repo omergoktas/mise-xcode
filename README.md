@@ -22,6 +22,8 @@ run = "xcodebuild -version"
 
 Pin the plugin by a full commit SHA, as above, so every machine runs the same plugin code. On Linux and Windows the plugin hands on nothing, so a task that runs on every system can name it.
 
+Without a `version` option, as `_.xcode = {}`, the plugin reads the version from `.xcode-version` in the folder of the config file that names it, the file xcodes, fastlane and Xcode Cloud read: its first line that is not empty.
+
 ## Which Xcode a Version Selects
 
 - **A release by its version.** `26.3` selects an Xcode whose version is 26.3 (26.3.0 counts the same). With none, it selects the newest that the version covers: `26.3` takes 26.3.1, and `26` takes the newest 26.x.
@@ -38,7 +40,7 @@ The Xcode that `xcode-select -p` names, then every `Xcode*.app` in `/Application
 _.xcode = { version = "26.3", search_paths = ["/Volumes/Tools"] }
 ```
 
-It reads each Xcode's version and build from `Contents/version.plist`. It never asks Spotlight, which may be off and lags behind a new install. mise may cache the result while the selected Xcode's `version.plist` stays as it is.
+It reads each Xcode's version and build from `Contents/version.plist`. It never asks Spotlight, which may be off and lags behind a new install. mise may cache the result while the selected Xcode's `version.plist`, and `.xcode-version` when it is used, stay as they are.
 
 ## What Happens When
 
