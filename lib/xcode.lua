@@ -3,12 +3,10 @@
 -- Copyright (c) 2026 Ömer Göktaş
 
 -- Finding the installed Xcodes, choosing the one a version asks for, and
--- recording the choice in the tool's install folder, which the hooks share.
+-- the environment that builds with it.
 
 local cmd = require("cmd")
 local file = require("file")
-local json = require("json")
-local log = require("log")
 
 local M = {}
 
@@ -211,23 +209,19 @@ local function listing(found)
     return table.concat(lines, "\n")
 end
 
--- Writes text into a file, replacing it.
-local function write(path, text)
-    local handle, err = io.open(path, "w")
-    if not handle then
-        error("cannot write " .. path .. ": " .. tostring(err))
-    end
-    handle:write(text)
-    handle:close()
-end
-
--- Selects the Xcode for a version and records it in the install folder: the
--- record, which EnvKeys reads, and bin/xcode-developer-dir, a small program
--- that prints the Developer folder and gives a lazy tool a name to wait on.
--- Stops with the list of the Xcodes found when none matches.
-function M.install(root, version, options)
+-- The environment for an Xcode version, as MiseEnv returns it: DEVELOPER_DIR
+-- set to the Developer folder of the Xcode the version selects, cached by
+-- mise until that Xcode's version.plist changes. Elsewhere than on macOS it
+-- is empty, so a project can name the plugin on every system. Stops with
+-- the list of the Xcodes found when none matches, never falling back to
+-- another Xcode.
+function M.environment(options)
     if RUNTIME.osType ~= "darwin" then
-        error("Xcode runs only on macOS; limit the tool to it with os = [\"macos\"] in mise.toml", 0)
+        return { env = {}, cacheable = true }
+    end
+    local version = options and options.version
+    if type(version) ~= "string" or version == "" then
+        error('the xcode plugin needs a version, such as _.xcode = { version = "26.3" }', 0)
     end
     local xcode, found = M.select(version, options)
     if not xcode then
@@ -240,79 +234,11 @@ function M.install(root, version, options)
             0
         )
     end
-    write(
-        file.join_path(root, RECORD),
-        json.encode({ app = xcode.app, developer = xcode.developer, version = xcode.version, build = xcode.build })
-    )
-    local bin = file.join_path(root, "bin")
-    file.mkdir(bin)
-    local program = file.join_path(bin, "xcode-developer-dir")
-    write(program, "#!/bin/sh\nprintf '%s\\n' " .. M.quote(xcode.developer) .. "\n")
-    cmd.exec("chmod 755 " .. M.quote(program))
-    log.info("selected Xcode " .. xcode.version .. " (" .. xcode.build .. ") at " .. xcode.app)
-    -- Apple's tools stop until the license is accepted and the first launch
-    -- has run, and both need the user's password, so the plugin only tells.
-    local xcodebuild = M.quote(file.join_path(xcode.developer, "usr", "bin", "xcodebuild"))
-    local environment = { env = { DEVELOPER_DIR = xcode.developer } }
-    if not pcall(cmd.exec, xcodebuild .. " -license check", environment) then
-        log.warn("Xcode's license is not accepted yet; accept it with: sudo " .. xcodebuild .. " -license accept")
-    end
-    if not pcall(cmd.exec, xcodebuild .. " -checkFirstLaunchStatus", environment) then
-        log.warn("Xcode's first launch has not run yet; run it with: sudo " .. xcodebuild .. " -runFirstLaunch")
-    end
-end
-
--- The record of an install, or nil for a version linked with `mise link`.
-function M.record(root)
-    local path = file.join_path(root, RECORD)
-    if file.exists(path) then
-        return json.decode(file.read(path))
-    end
-    return nil
-end
-
--- The real path of a folder, with every link resolved, or nil.
-local function real_path(folder)
-    local ok, out = pcall(cmd.exec, "cd " .. M.quote(folder) .. " && /bin/pwd -P")
-    if ok then
-        return (out:gsub("%s+$", ""))
-    end
-    return nil
-end
-
--- The Developer folder an installed version sets DEVELOPER_DIR to. A
--- version linked with `mise link xcode@<version> <folder>` may name the
--- .app or its Developer folder; its real path is taken, since through mise's
--- link xcrun would name paths inside mise's folder. When the folder holds
--- neither, the result is a path that does not exist, so Apple's tools stop
--- with an error rather than use another Xcode.
-function M.developer_dir(root)
-    local record = M.record(root)
-    if record then
-        return record.developer
-    end
-    local developer = file.join_path(root, "Contents", "Developer")
-    if not file.exists(developer) then
-        developer = file.exists(file.join_path(root, "usr", "bin", "xcodebuild")) and root or nil
-    end
-    return developer and real_path(developer) or file.join_path(root, "no-xcode-here")
-end
-
--- Whether the recorded Xcode is still where it was, with the same build.
--- A moved, deleted or updated Xcode is not, and mise then runs PostInstall
--- again, which selects anew.
-function M.satisfied(root)
-    local record = M.record(root)
-    if not record then
-        return { satisfied = true }
-    end
-    local xcode = M.read(record.app)
-    if not xcode then
-        return { satisfied = false, reason = "no Xcode is left at " .. record.app }
-    elseif xcode.build ~= record.build then
-        return { satisfied = false, reason = record.app .. " now holds build " .. xcode.build }
-    end
-    return { satisfied = true }
+    return {
+        env = { { key = "DEVELOPER_DIR", value = xcode.developer } },
+        cacheable = true,
+        watch_files = { file.join_path(xcode.app, "Contents", "version.plist") },
+    }
 end
 
 return M
